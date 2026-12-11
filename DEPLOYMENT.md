@@ -83,6 +83,34 @@ Do not use it for real drivers' data.
    folder's `vercel.json` adds the single-page-app rewrite), add `VITE_API_BASE_URL`, and deploy.
 6. Put the website's URL into the API's `FRONTEND_ORIGIN` and redeploy the API if it changed.
 
+## No sleep, still free: Supabase database + a pinger
+
+Render's free Postgres is deleted after 30 days, and the free web service sleeps after 15 idle minutes. The fix keeps
+everything free: the database moves to **Supabase** (free Postgres that does not expire, paused only after a week with
+no requests, which the pinger prevents) and an outside **pinger** calls the API every 10 minutes so it never sleeps.
+One always-on free service uses about 744 of Render's 750 free hours a month, so keep **only this one** free web
+service on the Render account.
+
+1. **Supabase project.** At supabase.com create a project (region: closest to Render's Singapore, e.g. *Southeast
+   Asia (Singapore)*), with a strong database password.
+2. **Connection details.** Project > *Connect* > **Session pooler** (not "Direct connection": that one is IPv6 only
+   and Render cannot reach it). From it take the host, port and user, which looks like `postgres.<project-ref>`.
+3. **Render > `takeoff-backend` > Environment**, then *Save, rebuild and deploy*:
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | `jdbc:postgresql://aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require` |
+   | `DATABASE_USER` | `postgres.<project-ref>` |
+   | `DATABASE_PASSWORD` | the Supabase database password |
+   | `ADMIN_SEED_ENABLED` | `true` (the new database is empty, so the administrator is created again) |
+
+   Flyway creates the tables on the first start. The log shows `Successfully applied N migrations`, then the app starts.
+   Old demo data is not moved; re-register test drivers.
+4. **Pinger.** At cron-job.org (free) create a job: URL `https://takeoff-backend-8lkt.onrender.com/api/v1/health`,
+   every **10 minutes**, all day, with failure notifications on. UptimeRobot (5-minute HTTP monitor) works the same way.
+5. **Check.** Wait 30 minutes, then open the site: the "Waking up" notice should not appear.
+6. Delete the old Render Postgres `takeoff-db` if it is still listed.
+
 ## When the administrator cannot sign in
 
 `ADMIN_SEED_PASSWORD` is only used **once**, to create the administrator the first time the API starts against an empty
@@ -108,7 +136,7 @@ administrator.
   while the visitor is still on the sign-in page, and it shows a "Waking up the TakeOFF server" notice until the API
   answers. Its requests wait up to 90 seconds, longer than a wake-up needs. Opening the site shortly before a demo
   still makes it faster. Opening the API's own address (`GET /`) returns a short "running" message.
-* **Free Postgres expires after 30 days** (with a grace period). The Key Value store is in-memory: if it restarts, any
+* **Free Render Postgres expires after 30 days** (with a grace period); use Supabase instead (section above). The Key Value store is in-memory: if it restarts, any
   queued but unprocessed events are lost. That costs at most one OTP request, which the user recovers with "Resend code".
 * **Queue delivery is at-most-once.** A Redis list cannot redeliver a message after a crash the way RabbitMQ can. The
   OTP flow tolerates this (Resend code); the driver's in-app notification is written to the database before its event is
